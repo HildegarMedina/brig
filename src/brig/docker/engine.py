@@ -18,7 +18,12 @@ from brig.docker.isolation import agent_environment, agent_uid
 from brig.docker.volumes import DockerVolumes
 from brig.docker.workspace import DockerWorkspace
 from brig.engine import Environment
-from brig.errors import BrigError, PendingReferences
+from brig.errors import (
+    BrigError,
+    MissingNetwork,
+    PendingAgentUpdates,
+    PendingReferences,
+)
 from brig.i18n import tr
 from brig.models import Project
 from brig.references import references_match
@@ -170,11 +175,9 @@ class DockerEngine:
                     value0=project.name
                 ),
             )
-            from brig.agent_updates import newer
-
             installed = self.agent_versions(project, releases=selected)
             if any(
-                newer(version, installed[agent]) for agent, version in releases.items()
+                installed.get(agent) != version for agent, version in selected.items()
             ):
                 raise BrigError(
                     tr(
@@ -249,6 +252,13 @@ class DockerEngine:
     def _start(self, project: Project, *, references_only=False) -> str:
         container = self.client.inspect(project)  # Verify ownership first.
         running = bool(container and container["State"]["Running"])
+        selected = self.workspace.agent_releases(project)
+        if running and selected != self.workspace.applied_agent_releases(project):
+            raise PendingAgentUpdates(
+                tr(
+                    "Shared agent updates are pending for {project}. Stop the project before applying them."
+                ).format(project=project.name)
+            )
         if references_only and not running:
             raise BrigError(
                 tr(
@@ -306,17 +316,33 @@ class DockerEngine:
             up.extend(["--no-deps", "--force-recreate", "dev"])
         else:
             up.append("--remove-orphans")
-        self.client.run(
-            up,
-            capture=False,
-            status=tr("Starting {value0}…").format(value0=project.name),
-        )
+        try:
+            self.client.run(
+                up,
+                capture=False,
+                status=tr("Starting {value0}…").format(value0=project.name),
+                diagnostics=True,
+            )
+        except BrigError as error:
+            if re.search(r"\bnetwork\s+\S+\s+not found\b", str(error), re.IGNORECASE):
+                raise MissingNetwork(
+                    str(error)
+                    + "\n"
+                    + tr(
+                        "The project network was removed. Run 'brig down --project {project}' and retry."
+                    ).format(project=project.name)
+                ) from error
+            raise
         if not self.is_running(project):
             raise BrigError(
                 tr(
                     "Docker reported success but the development container is not running."
                 )
             )
+        self.workspace.write(
+            self.workspace.project_directory(project) / "agent-releases.json",
+            json.dumps(selected),
+        )
         return tr(
             "Started {value0}. Use 'brig run {value1}' to enter its terminal."
         ).format(value0=project.name, value1=project.name)

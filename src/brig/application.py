@@ -277,7 +277,14 @@ class Application:
             raise BrigError(tr("This folder is already registered as a project."))
         profile = self.profile(profile_name)
         project = Project(
-            uuid4().hex, name, str(directory), profile.name, deepcopy(profile.latest)
+            uuid4().hex,
+            name,
+            str(directory),
+            profile.name,
+            deepcopy(profile.latest),
+            agent_releases=dict(
+                profile.agent_releases.get(str(profile.latest.number), {})
+            ),
         )
         candidate = deepcopy(self.state)
         candidate.projects.append(project)
@@ -333,9 +340,27 @@ class Application:
             )
         if self.engine.has_running_resources(project):
             raise BrigError(tr("Stop the project before applying a profile update."))
+        if project.agent_updates_pinned and not set(latest.selected_agents).issubset(
+            project.agent_releases
+        ):
+            raise BrigError(
+                tr(
+                    "Resume profile agent updates before adopting a profile version with additional agents."
+                )
+            )
         candidate = deepcopy(self.state)
         target = next(p for p in candidate.projects if p.id == project.id)
         target.configuration = deepcopy(latest)
+        if not target.agent_updates_pinned:
+            target.agent_releases = dict(
+                self.profile(project.profile).agent_releases.get(str(latest.number), {})
+            )
+        else:
+            target.agent_releases = {
+                agent: version
+                for agent, version in target.agent_releases.items()
+                if agent in latest.selected_agents
+            }
         self._commit(candidate)
         return tr("Updated {value0} to profile version {value1}.").format(
             value0=project.name, value1=latest.number
@@ -440,9 +465,69 @@ class Application:
 
     def update_agents(self, name: str, releases: dict[str, str]) -> str:
         project = self.project(name)
+        if project.agent_updates_pinned:
+            raise BrigError(
+                tr(
+                    "Agent versions are pinned. Use 'brig update --follow-profile' to resume shared updates."
+                )
+            )
         self.engine.update_agents(project, releases)
         self.start(name)
+        candidate = deepcopy(self.state)
+        profile = next(p for p in candidate.profiles if p.name == project.profile)
+        shared = profile.agent_releases.setdefault(
+            str(project.configuration.number), {}
+        )
+        from brig.agent_updates import newer
+
+        for agent, version in releases.items():
+            if agent not in shared or newer(version, shared[agent]):
+                shared[agent] = version
+        for target in candidate.projects:
+            if (
+                target.profile == project.profile
+                and target.configuration.number == project.configuration.number
+                and not target.agent_updates_pinned
+            ):
+                target.agent_releases = dict(shared)
+        self._commit(candidate)
         return tr("Agent updates applied to {project}.").format(project=name)
+
+    def pin_agent_updates(self, name: str) -> str:
+        project = self.project(name)
+        if self.engine.simulated:
+            raise BrigError(tr("Agent updates are unavailable in simulation mode."))
+        installed = deepcopy(project)
+        # Read the project's last applied image, even if shared updates are pending.
+        installed.agent_releases = {}
+        installed.agent_updates_pinned = False
+        versions = self.engine.agent_versions(installed)
+        candidate = deepcopy(self.state)
+        target = next(p for p in candidate.projects if p.id == project.id)
+        target.agent_releases = versions
+        target.agent_updates_pinned = True
+        # Materialize an exact release image so future rebuilds cannot resolve
+        # a floating installer URL to a newer version.
+        self.engine.update_agents(target, versions)
+        self.engine.start(target)
+        target.running = True
+        self._commit(candidate)
+        return tr("Agent versions pinned for {project}.").format(project=name)
+
+    def follow_profile_agents(self, name: str) -> str:
+        project = self.project(name)
+        candidate = deepcopy(self.state)
+        target = next(p for p in candidate.projects if p.id == project.id)
+        target.agent_updates_pinned = False
+        target.agent_releases = dict(
+            self.profile(project.profile).agent_releases.get(
+                str(project.configuration.number), {}
+            )
+        )
+        self._commit(candidate)
+        return tr("{project} now follows its profile's agent updates.").format(
+            project=name
+        )
 
     def authenticate_agent(
         self, name: str, agent: str, *, provider=None, key=None

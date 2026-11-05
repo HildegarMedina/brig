@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Share successful agent updates between projects using the same profile version,
+  applying them on the next start and confirming recreation of running environments.
+  Allow projects to pin their agent versions or resume shared updates.
+- Offer one confirmed environment recreation when startup encounters a deleted
+  Docker network, preserving files and persistent volumes.
+- Migrate local state to schema 4 while retaining support for schemas 1–3 and
+  keeping portable profile YAML unchanged.
+
 ## 1.0.0
 
 First stable Brig release.

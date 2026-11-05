@@ -19,26 +19,40 @@ class DockerClient:
         self.runner = runner or subprocess.run
         self._checked = False
 
-    def run(self, args, *, capture=True, check=True, status=None, animation="sailing"):
+    def run(
+        self,
+        args,
+        *,
+        capture=True,
+        check=True,
+        status=None,
+        animation="sailing",
+        diagnostics=False,
+    ):
         try:
             with ExitStack() as stack:
                 options = {"text": True, "check": False}
                 log = None
                 if capture:
                     options["capture_output"] = True
-                elif verbose_output():
+                elif verbose_output() and not diagnostics:
                     options["stdout"] = sys.stderr
                     options["stderr"] = sys.stderr
                 else:
                     log = stack.enter_context(tempfile.TemporaryFile())
-                    stack.enter_context(
-                        progress(
-                            status or tr("Preparing environment…"), animation=animation
+                    if not verbose_output():
+                        stack.enter_context(
+                            progress(
+                                status or tr("Preparing environment…"),
+                                animation=animation,
+                            )
                         )
-                    )
                     options["stdout"] = log
                     options["stderr"] = subprocess.STDOUT
                 result = self.runner(["docker", *args], **options)
+                if log is not None and verbose_output():
+                    log.seek(0)
+                    sys.stderr.write(log.read().decode("utf-8", errors="replace"))
                 if log is not None and result.returncode:
                     # Keep build output off the terminal and out of memory. Only
                     # load the final 64 KiB when diagnostics are needed.

@@ -9,6 +9,14 @@ class PendingReferences(BrigError):
     """Starting would replace a running container with pending reference mounts."""
 
 
+class PendingAgentUpdates(BrigError):
+    """Shared agent updates would interrupt an existing session."""
+
+
+class MissingNetwork(BrigError):
+    """A project container still references a deleted Docker network."""
+
+
 class Cancelled(Exception):
     """The user cancelled an interactive flow."""
 

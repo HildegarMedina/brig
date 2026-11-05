@@ -229,7 +229,7 @@ class ReferenceTests(unittest.TestCase):
         store = JsonStateStore(self.root / "data")
         store.save(self.app.state)
         self.assertEqual(store.load(), self.app.state)
-        self.assertEqual(json.loads(store.path.read_text())["schema_version"], 3)
+        self.assertEqual(json.loads(store.path.read_text())["schema_version"], 4)
 
     def test_writable_or_extra_existing_mounts_cannot_silently_pass_pending_check(self):
         self.app.add_reference("api", self.legacy)

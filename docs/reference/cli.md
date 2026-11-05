@@ -200,7 +200,7 @@ brig run [PROJECT|claude|codex|opencode] [--project NAME] [--agent AGENT]
 brig bash [PROJECT] [--agent AGENT]
 brig up [PROJECT]
 brig down [PROJECT]
-brig update [PROJECT] [--yes]
+brig update [PROJECT] [--yes] [--pin | --follow-profile]
 ```
 
 All these commands also accept `--project NAME` and `--no-input`.
@@ -248,7 +248,25 @@ agent installation stages while reusing unaffected build layers, and verifies
 installed versions before selecting the image. Build failures keep the previous
 image selected. Successful updates recreate the work container; leave other
 active sessions first. Project files, login stores, histories, and database
-volumes are retained. Other projects keep their existing image selection.
+volumes are retained. After success, the requested agent releases are shared with
+projects using the same profile and the same profile version. Stopped projects
+adopt them on their next start. Running projects keep their sessions until you
+confirm recreation, or stop and start them yourself. Projects on older profile
+versions, different profiles, and derived profiles keep their own selections.
+Already installed newer project releases are never downgraded by sharing.
+
+Use `brig update PROJECT --pin` to freeze the project's currently applied agent
+versions and opt out of shared updates. This builds an exact-version image and
+recreates that project's environment after confirmation; `--yes` confirms it.
+The environment must have been built at least once. Use
+`brig update PROJECT --follow-profile` to resume the shared releases for its
+current profile version. Changing this policy does not migrate profile versions.
+If a profile migration adds agents, resume shared updates before adopting it.
+
+If startup fails because a Docker network was deleted, Brig offers to remove the
+affected project's containers and retry startup once. Files and data volumes are
+kept. Declining, `--no-input`, or a noninteractive terminal leaves recovery to you:
+run `brig down PROJECT`, then retry. Other Docker errors do not trigger this flow.
 
 For compatibility, `brig shell` still opens Bash and `brig agent [AGENT]` still
 opens an agent. The latter retains its interactive agent picker when omitted.

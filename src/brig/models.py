@@ -29,6 +29,7 @@ class ProfileVersion:
 class Profile:
     name: str
     versions: list[ProfileVersion]
+    agent_releases: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @property
     def latest(self) -> ProfileVersion:
@@ -44,6 +45,8 @@ class Project:
     configuration: ProfileVersion
     running: bool = False
     references: dict[str, str] = field(default_factory=dict)
+    agent_releases: dict[str, str] = field(default_factory=dict)
+    agent_updates_pinned: bool = False
 
 
 @dataclass

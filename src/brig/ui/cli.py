@@ -32,6 +32,7 @@ from brig.ui.agent_selection import choose_agent
 from brig.ui.listings import profile_list, project_list
 from brig.ui.presentation import project_lines
 from brig.ui.sessions import (
+    confirm,
     interactive,
     run_agent,
     update_agents,
@@ -280,6 +281,17 @@ def parser() -> argparse.ArgumentParser:
                 help=tr("skip the automatic agent update check"),
             )
         if name == "update":
+            policy = command.add_mutually_exclusive_group()
+            policy.add_argument(
+                "--pin",
+                action="store_true",
+                help=tr("pin the project's current agent versions"),
+            )
+            policy.add_argument(
+                "--follow-profile",
+                action="store_true",
+                help=tr("resume shared agent updates from the project's profile"),
+            )
             command.add_argument(
                 "--yes",
                 action="store_true",
@@ -423,7 +435,27 @@ def dispatch(app: Application, args: argparse.Namespace) -> str:
             project.name, args.agent, provider=args.provider, key=key
         )
     if args.command == "update":
-        app.start(project.name)
+        if args.pin:
+            if not args.yes and (
+                args.no_input
+                or not interactive()
+                or not confirm(
+                    tr(
+                        "Pin the current agent versions? This recreates the project environment; leave other active sessions first."
+                    )
+                )
+            ):
+                raise Cancelled
+            return app.pin_agent_updates(project.name)
+        if args.follow_profile:
+            message = app.follow_profile_agents(project.name)
+            with_reference_prompt(
+                app, project, lambda: app.start(project.name), no_input=args.no_input
+            )
+            return message
+        with_reference_prompt(
+            app, project, lambda: app.start(project.name), no_input=args.no_input
+        )
         return update_agents(
             app,
             app.project(project.name),
@@ -432,7 +464,9 @@ def dispatch(app: Application, args: argparse.Namespace) -> str:
             no_input=args.no_input,
         )
     if args.command == "up":
-        return app.start(project.name)
+        return with_reference_prompt(
+            app, project, lambda: app.start(project.name), no_input=args.no_input
+        )
     if args.command == "down":
         return app.stop(project.name)
     if args.command == "agent":

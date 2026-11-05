@@ -481,5 +481,18 @@
   "install a specific Brig version": "instalar uma versão específica do Brig",
   "check for Brig updates now": "verificar atualizações do Brig agora",
   "pin the current Brig version": "fixar a versão atual do Brig",
-  "enable daily Brig update checks": "ativar a verificação diária de atualizações do Brig"
+  "enable daily Brig update checks": "ativar a verificação diária de atualizações do Brig",
+  "Invalid agent release selection.": "Seleção de versões de agentes inválida.",
+  "Shared agent updates are pending for {project}. Stop the project before applying them.": "Há atualizações de agentes compartilhadas pendentes para {project}. Pare o projeto antes de aplicá-las.",
+  "The project network was removed. Run 'brig down --project {project}' and retry.": "A rede do projeto foi removida. Execute 'brig down --project {project}' e tente novamente.",
+  "Agent versions are pinned. Use 'brig update --follow-profile' to resume shared updates.": "As versões dos agentes estão fixadas. Use 'brig update --follow-profile' para retomar as atualizações compartilhadas.",
+  "Agent versions pinned for {project}.": "Versões de agentes fixadas para {project}.",
+  "{project} now follows its profile's agent updates.": "{project} agora segue as atualizações de agentes do seu perfil.",
+  "Shared agent updates are pending for {project}. Recreate the environment now? This closes its sessions; files and data volumes are kept.": "Há atualizações de agentes compartilhadas pendentes para {project}. Recriar o ambiente agora? Suas sessões serão fechadas; arquivos e volumes de dados serão mantidos.",
+  "The Docker network for {project} no longer exists. Recreate the environment and retry? This closes its sessions; files and data volumes are kept.": "A rede Docker de {project} não existe mais. Recriar o ambiente e tentar novamente? Suas sessões serão fechadas; arquivos e volumes de dados serão mantidos.",
+  "pin the project's current agent versions": "fixar as versões atuais dos agentes do projeto",
+  "resume shared agent updates from the project's profile": "retomar as atualizações de agentes compartilhadas do perfil do projeto",
+  "Pin the current agent versions? This recreates the project environment; leave other active sessions first.": "Fixar as versões atuais dos agentes? O ambiente do projeto será recriado; saia das outras sessões ativas primeiro.",
+  "Resume profile agent updates before adopting a profile version with additional agents.": "Retome as atualizações de agentes do perfil antes de adotar uma versão do perfil com agentes adicionais.",
+  "Update agents now? This recreates the project environment; leave other active sessions first. Releases will also be shared with projects using this profile version.": "Atualizar os agentes agora? O ambiente do projeto será recriado; saia das outras sessões ativas primeiro. As versões também serão compartilhadas com os projetos que usam esta versão do perfil."
 }

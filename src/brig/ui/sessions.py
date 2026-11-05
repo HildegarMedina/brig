@@ -6,7 +6,13 @@ import sys
 
 from brig.agent_updates import newer, releases
 from brig.auth_proxy.providers import PROVIDERS
-from brig.errors import BrigError, Cancelled, PendingReferences
+from brig.errors import (
+    BrigError,
+    Cancelled,
+    MissingNetwork,
+    PendingAgentUpdates,
+    PendingReferences,
+)
 from brig.i18n import tr
 
 
@@ -26,28 +32,50 @@ def confirm(message):
 
 
 def with_reference_prompt(app, project, action, *, no_input=False):
-    try:
-        return action()
-    except PendingReferences:
-        if no_input or not interactive():
-            raise
+    handled = set()
+    while True:
         try:
-            accepted = confirm(
-                tr(
+            return action()
+        except (PendingReferences, PendingAgentUpdates, MissingNetwork) as error:
+            kind = type(error)
+            if kind in handled or no_input or not interactive():
+                raise
+            if isinstance(error, PendingReferences):
+                message = tr(
                     "References are pending for {project}. Apply them and enter? This closes all existing sessions in the work container."
-                ).format(project=project.name)
-            )
-        except EOFError:
-            raise Cancelled from None
-        if not accepted:
-            raise Cancelled from None
-        app.apply_references(project.name)
-        return action()
+                )
+            elif isinstance(error, PendingAgentUpdates):
+                message = tr(
+                    "Shared agent updates are pending for {project}. Recreate the environment now? This closes its sessions; files and data volumes are kept."
+                )
+            else:
+                message = tr(
+                    "The Docker network for {project} no longer exists. Recreate the environment and retry? This closes its sessions; files and data volumes are kept."
+                )
+            try:
+                accepted = confirm(message.format(project=project.name))
+            except EOFError:
+                raise Cancelled from None
+            if not accepted:
+                raise Cancelled from None
+            handled.add(kind)
+            if isinstance(error, PendingReferences):
+                app.apply_references(project.name)
+            else:
+                app.stop(project.name)
 
 
 def update_agents(app, project, *, agent=None, force=False, yes=False, no_input=False):
     if app.engine.simulated:
         return tr("Agent updates are unavailable in simulation mode.")
+    if project.agent_updates_pinned is True:
+        return (
+            tr(
+                "Agent versions are pinned. Use 'brig update --follow-profile' to resume shared updates."
+            )
+            if force
+            else ""
+        )
     try:
         available = releases(
             app.engine.directory,
@@ -74,7 +102,7 @@ def update_agents(app, project, *, agent=None, force=False, yes=False, no_input=
         or not interactive()
         or not confirm(
             tr(
-                "Update agents now? This recreates the project environment; leave other active sessions first."
+                "Update agents now? This recreates the project environment; leave other active sessions first. Releases will also be shared with projects using this profile version."
             )
         )
     ):

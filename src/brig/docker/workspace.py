@@ -71,7 +71,7 @@ class DockerWorkspace:
     def env(values):
         return "".join(f"{key}={value}\n" for key, value in sorted(values.items()))
 
-    def agent_releases(self, project):
+    def applied_agent_releases(self, project):
         path = self.project_directory(project) / "agent-releases.json"
         try:
             values = json.loads(path.read_text()) if path.exists() else {}
@@ -88,6 +88,22 @@ class DockerWorkspace:
                 tr("Cannot read project agent release selection.")
             ) from error
 
+    def agent_releases(self, project):
+        if project.agent_updates_pinned:
+            return dict(project.agent_releases)
+        values = self.applied_agent_releases(project)
+        # Preserve newer selections from pre-sharing project updates.
+        for agent, version in project.agent_releases.items():
+            if agent not in values or tuple(map(int, version.split("."))) > tuple(
+                map(int, values[agent].split("."))
+            ):
+                values[agent] = version
+        return {
+            agent: version
+            for agent, version in values.items()
+            if agent in project.configuration.selected_agents
+        }
+
     def plan(self, project, uid, gid, *, releases=None):
         if uid == 0 or gid == 0:
             raise BrigError(
@@ -97,11 +113,27 @@ class DockerWorkspace:
             )
         dockerfile = render_dockerfile(project)
         releases = self.agent_releases(project) if releases is None else releases
+        installers = {
+            "claude": (
+                "bash /tmp/install-claude.sh stable",
+                'bash /tmp/install-claude.sh "$BRIG_AGENT_RELEASE"',
+            ),
+            "codex": (
+                "sh /tmp/install-codex.sh;",
+                'sh /tmp/install-codex.sh --release "$BRIG_AGENT_RELEASE";',
+            ),
+            "opencode": (
+                "bash /tmp/install-opencode.sh --no-modify-path",
+                'bash /tmp/install-opencode.sh --no-modify-path --version "$BRIG_AGENT_RELEASE"',
+            ),
+        }
         for agent, version in releases.items():
             marker = f"AS {agent}_binary\n"
             dockerfile = dockerfile.replace(
                 marker, marker + f"ARG BRIG_AGENT_RELEASE={version}\n"
             )
+            original, pinned = installers[agent]
+            dockerfile = dockerfile.replace(original, pinned)
         # Only image-affecting configuration contributes to the build cache key.
         digest = hashlib.sha256(
             (

@@ -62,12 +62,21 @@ written as strings. Share copies of these documents and import them with
 complete histories and inherited profiles. Manual edits to `state.json` are not
 an import workflow; see [import profiles](../how-to/import-profiles.md).
 
-New state documents use schema version 3; profile YAML remains schema version 2.
+New state documents use schema version 4; profile YAML remains schema version 2.
 Each project stores a `references` mapping from validated aliases to absolute,
-resolved host directory paths. Older state versions 1 and 2 remain readable;
+resolved host directory paths. Older state versions 1, 2, and 3 remain readable;
 projects without the field default to no references. The next successful save
-writes schema 3. Reference directories are checked when mounting, so a missing
+writes schema 4. Reference directories are checked when mounting, so a missing
 source does not prevent listing or removing its saved reference offline.
+
+Each profile stores shared `agent_releases`, keyed by its version number. Project
+snapshots record their desired `agent_releases` and an `agent_updates_pinned`
+policy. Older records default to no shared selections and unpinned updates.
+Successful agent updates publish releases only to matching, unpinned projects;
+they do not rewrite immutable profile YAML or change component versions.
+Sharing is local to this state directory: portable profile YAML does not include
+these agent release selections. Existing project `agent-releases.json` files
+remain readable and record the applied selections after successful startup.
 
 Profiles store history as `versions`; YAML uses `version: N`. Saving creates
 version documents in the current layout, checking any original YAML before
