@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.3
+
 - Share successful agent updates between projects using the same profile version,
   applying them on the next start and confirming recreation of running environments.
   Allow projects to pin their agent versions or resume shared updates.
@@ -9,6 +11,11 @@
   Docker network, preserving files and persistent volumes.
 - Migrate local state to schema 4 while retaining support for schemas 1–3 and
   keeping portable profile YAML unchanged.
+
+Compatibility: back up the Brig data directory before upgrading. Once state is
+saved as schema 4, older Brig versions cannot read it. Downgrading Brig does not
+roll back the state format. Project files, credentials, and persistent volumes
+are retained.
 
 ## 1.0.0
 
