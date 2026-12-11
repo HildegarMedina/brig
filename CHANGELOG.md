@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On Docker subnet exhaustion, offer to stop other Brig projects without active
+  sessions and retry startup once. Preserve data volumes and explain a second
+  allocation failure without repeating cleanup.
+
 ## 1.0.3
 
 - Share successful agent updates between projects using the same profile version,

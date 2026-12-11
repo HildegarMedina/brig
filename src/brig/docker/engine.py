@@ -21,6 +21,7 @@ from brig.engine import Environment
 from brig.errors import (
     BrigError,
     MissingNetwork,
+    NetworkExhausted,
     PendingAgentUpdates,
     PendingReferences,
 )
@@ -50,6 +51,47 @@ class DockerEngine:
 
     def has_running_resources(self, project: Project) -> bool:
         return self.client.has_running_resources(project)
+
+    def _has_idle_networks(self, project: Project) -> bool:
+        container = self.client.inspect(project)
+        # Include exec sessions started outside Brig or by an older Brig version.
+        if container and container.get("ExecIDs"):
+            return False
+        networks = self.client.run(
+            [
+                "network",
+                "ls",
+                "--filter",
+                f"label=org.brig.project-id={project.id}",
+                "--format",
+                "{{.Name}}",
+            ]
+        )
+        return bool(networks.stdout.strip())
+
+    def network_cleanup_candidate(self, project: Project) -> bool:
+        try:
+            with (
+                self.workspace.lock(project),
+                self.workspace.lock(project, session=True),
+            ):
+                return self._has_idle_networks(project)
+        except BrigError:
+            # Busy or unverifiable projects are never offered for cleanup.
+            return False
+
+    def stop_for_network_recovery(self, project: Project) -> str:
+        with (
+            self.workspace.lock(project),
+            self.workspace.lock(project, session=True),
+        ):
+            if not self._has_idle_networks(project):
+                raise BrigError(
+                    tr(
+                        "Project {project} now has active sessions or no networks to free. It was not stopped."
+                    ).format(project=project.name)
+                )
+            return self._stop(project)
 
     def prepare(self, project, *, releases=None):
         directory, image, dockerfile = self.workspace.plan(
@@ -324,6 +366,19 @@ class DockerEngine:
                 diagnostics=True,
             )
         except BrigError as error:
+            if re.search(
+                r"all predefined address pools have been fully subnetted|"
+                r"could not find an available, non-overlapping (?:IPv4 )?address pool",
+                str(error),
+                re.IGNORECASE,
+            ):
+                raise NetworkExhausted(
+                    tr(
+                        "Docker has no available network subnets. Stop unused Brig projects with 'brig down PROJECT' and retry."
+                    )
+                    + "\n"
+                    + str(error)
+                ) from error
             if re.search(r"\bnetwork\s+\S+\s+not found\b", str(error), re.IGNORECASE):
                 raise MissingNetwork(
                     str(error)
@@ -490,6 +545,16 @@ class DockerEngine:
         )
 
     def _execute(
+        self, project: Project, command, *, interactive: bool, agent: str | None = None
+    ) -> str:
+        # Shared leases allow simultaneous sessions; cleanup needs an exclusive
+        # lease, preventing a new session between the idle check and compose down.
+        with self.workspace.lock(project, session=True, shared=True):
+            return self._execute_session(
+                project, command, interactive=interactive, agent=agent
+            )
+
+    def _execute_session(
         self, project: Project, command, *, interactive: bool, agent: str | None = None
     ) -> str:
         container = self.client.inspect(project)

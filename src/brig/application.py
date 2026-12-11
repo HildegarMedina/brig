@@ -380,6 +380,24 @@ class Application:
         detach_files(self.project(name))
         return message
 
+    def network_cleanup_candidates(self, name: str) -> list[str]:
+        current = self.project(name)
+        return [
+            project.name
+            for project in self.state.projects
+            if project.id != current.id
+            and self.engine.network_cleanup_candidate(project)
+        ]
+
+    def stop_for_network_recovery(self, name: str) -> str:
+        project = self.project(name)
+        message = self.engine.stop_for_network_recovery(project)
+        candidate = deepcopy(self.state)
+        next(p for p in candidate.projects if p.id == project.id).running = False
+        self._commit(candidate)
+        detach_files(project)
+        return message
+
     def attach(self, name: str, files: list[Path]) -> str:
         return attach_files(self.project(name), files)
 

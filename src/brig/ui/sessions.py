@@ -10,6 +10,7 @@ from brig.errors import (
     BrigError,
     Cancelled,
     MissingNetwork,
+    NetworkExhausted,
     PendingAgentUpdates,
     PendingReferences,
 )
@@ -36,6 +37,38 @@ def with_reference_prompt(app, project, action, *, no_input=False):
     while True:
         try:
             return action()
+        except NetworkExhausted as error:
+            if NetworkExhausted in handled:
+                raise BrigError(
+                    tr(
+                        "Docker network allocation failed again after cleanup. No further cleanup was attempted. Check Docker address pools and networks, including networks outside Brig, before retrying."
+                    )
+                    + "\n"
+                    + str(error)
+                ) from error
+            if no_input or not interactive():
+                raise
+            candidates = app.network_cleanup_candidates(project.name)
+            if not candidates:
+                raise BrigError(
+                    tr(
+                        "No other Brig projects with networks can be safely stopped without active sessions. Close unused sessions or check Docker address pools."
+                    )
+                    + "\n"
+                    + str(error)
+                ) from error
+            message = tr(
+                "Docker has no available network subnets. Stop these projects with no active sessions to free networks: {projects}? Their servers will stop; files and data volumes are kept."
+            ).format(projects=", ".join(candidates))
+            try:
+                accepted = confirm(message)
+            except EOFError:
+                raise Cancelled from None
+            if not accepted:
+                raise Cancelled from None
+            handled.add(NetworkExhausted)
+            for name in candidates:
+                app.stop_for_network_recovery(name)
         except (PendingReferences, PendingAgentUpdates, MissingNetwork) as error:
             kind = type(error)
             if kind in handled or no_input or not interactive():

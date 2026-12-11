@@ -26,8 +26,9 @@ class DockerWorkspace:
         return self.directory.absolute() / project_prefix(project)
 
     @contextmanager
-    def lock(self, project):
-        path = self.project_directory(project) / "lifecycle.lock"
+    def lock(self, project, *, session=False, shared=False):
+        filename = "sessions.lock" if session else "lifecycle.lock"
+        path = self.project_directory(project) / filename
         try:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -37,7 +38,8 @@ class DockerWorkspace:
             ) from error
         with os.fdopen(descriptor, "w") as stream:
             try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+                fcntl.flock(stream, mode | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise BrigError(
                     tr(

@@ -34,8 +34,15 @@ class ProjectDocker(DockerRunner):
         self.missing_network = False
         self.repeat_failure = False
         self.start_failure = None
+        self.exec_ids = []
+        self.networks = False
 
     def __call__(self, args, **options):
+        if args[1:3] == ["network", "ls"]:
+            self.calls.append((args, options))
+            return CompletedProcess(
+                args, 0, "project-network" if self.networks else "", ""
+            )
         if "up" in args and (self.missing_network or self.start_failure):
             self.calls.append((args, options))
             details = self.start_failure or (
@@ -49,7 +56,16 @@ class ProjectDocker(DockerRunner):
             return CompletedProcess(args, 1, "", details)
         if "down" in args and not self.repeat_failure:
             self.missing_network = False
-        return super().__call__(args, **options)
+        result = super().__call__(args, **options)
+        if args[1:3] == ["container", "inspect"] and result.returncode == 0:
+            data = json.loads(result.stdout)
+            data[0]["ExecIDs"] = self.exec_ids
+            result.stdout = json.dumps(data)
+        if "up" in args and result.returncode == 0:
+            self.networks = True
+        if "down" in args and result.returncode == 0:
+            self.networks = False
+        return result
 
 
 class DockerBoundary:
@@ -57,6 +73,8 @@ class DockerBoundary:
         self.projects = {p.id: ProjectDocker(p.id) for p in projects}
         self.images = {}
         self.calls = []
+        self.exhausted_starts = 0
+        self.pool_error = "all predefined address pools have been fully subnetted"
 
     def __call__(self, args, **options):
         self.calls.append(args)
@@ -81,6 +99,12 @@ class DockerBoundary:
                 ),
                 next(iter(self.projects)),
             )
+        if "up" in args and self.exhausted_starts:
+            self.exhausted_starts -= 1
+            if "stdout" in options and not options.get("capture_output"):
+                options["stdout"].write(self.pool_error.encode())
+                return CompletedProcess(args, 1, None, None)
+            return CompletedProcess(args, 1, "", self.pool_error)
         result = self.projects[project_id](args, **options)
         if "build" in args and result.returncode == 0:
             compose = Path(args[args.index("--file") + 1])
@@ -244,6 +268,131 @@ class PatchLifecycleTests(unittest.TestCase):
         self.assertTrue(any(c[1] == "exec" for c in commands))
         self.assertIn("network", self.prompts[0])
         self.assertFalse(any("--volumes" in c for c in commands))
+
+    def test_network_exhaustion_stops_only_other_idle_projects_and_retries(self):
+        for name in ("beta", "old", "other"):
+            self.assert_ok("up", name)
+        self.docker.projects["old"].exec_ids = ["external-session"]
+        before = len(self.docker.calls)
+        self.docker.exhausted_starts = 1
+        with self.engine.workspace.lock(
+            self.project("other"), session=True, shared=True
+        ):
+            self.assert_ok("run", "alpha", "--no-update-check", answers=("sí",))
+        commands = self.docker.calls[before:]
+        downs = [c for c in commands if "down" in c]
+        self.assertEqual(len(downs), 1)
+        self.assertIn("brig-beta", downs[0])
+        self.assertNotIn("--volumes", downs[0])
+        self.assertEqual(sum("up" in c for c in commands), 2)
+        self.assertFalse(self.project("beta").running)
+        self.assertTrue(self.project("old").running)
+        self.assertTrue(self.project("other").running)
+        self.assertTrue(self.project("alpha").running)
+        self.assertIn("beta", self.prompts[-1])
+        self.assertIn("servers will stop", self.prompts[-1])
+        self.assertNotIn("old", self.prompts[-1])
+        self.assertNotIn("other", self.prompts[-1])
+        self.assertFalse(any("prune" in c for c in commands))
+
+    def test_network_exhaustion_second_failure_has_different_message_and_stops(self):
+        self.assert_ok("up", "beta")
+        self.docker.exhausted_starts = 2
+        result = self.cli("up", "alpha", answers=("s",))
+        self.assertNotEqual(result[0], 0)
+        self.assertIn("failed again after cleanup", result[2])
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual(sum("up" in c for c in self.docker.calls), 3)
+        self.assertEqual(sum("down" in c for c in self.docker.calls), 1)
+
+    def test_network_exhaustion_decline_eof_and_noninteractive_never_stop_projects(
+        self,
+    ):
+        self.assert_ok("up", "beta")
+        for args, options in (
+            (("up", "alpha"), {"answers": ("n",)}),
+            (("up", "alpha", "--no-input"), {}),
+            (("up", "alpha"), {"terminal": False}),
+        ):
+            with self.subTest(args=args, options=options):
+                self.docker.exhausted_starts = 1
+                self.assertNotEqual(self.cli(*args, **options)[0], 0)
+                self.assertTrue(self.project("beta").running)
+        self.docker.exhausted_starts = 1
+        with patch("brig.ui.sessions.confirm", side_effect=EOFError):
+            self.assertNotEqual(self.cli("up", "alpha")[0], 0)
+        self.assertFalse(any("down" in c for c in self.docker.calls))
+
+    def test_network_exhaustion_no_candidates_and_alternative_docker_message(self):
+        self.docker.exhausted_starts = 1
+        self.docker.pool_error = "could not find an available, non-overlapping IPv4 address pool among the defaults"
+        result = self.cli("up", "alpha")
+        self.assertNotEqual(result[0], 0)
+        self.assertIn("No other Brig projects", result[2])
+        self.assertFalse(self.prompts)
+        self.assertFalse(any("down" in c for c in self.docker.calls))
+
+    def test_cleanup_rechecks_sessions_after_confirmation_and_keeps_project(self):
+        self.assert_ok("up", "beta")
+        self.docker.exhausted_starts = 1
+
+        def start_session(message):
+            self.docker.projects["beta"].exec_ids = ["new-session"]
+            return True
+
+        with patch("brig.ui.sessions.confirm", side_effect=start_session):
+            result = self.cli("up", "alpha")
+        self.assertNotEqual(result[0], 0)
+        self.assertIn("was not stopped", result[2])
+        self.assertTrue(self.project("beta").running)
+        self.assertFalse(any("down" in c for c in self.docker.calls))
+
+    def test_cleanup_failure_does_not_retry_or_mark_project_stopped(self):
+        self.assert_ok("up", "beta")
+        self.docker.projects["beta"].failure = "down"
+        self.docker.exhausted_starts = 1
+        before = len(self.docker.calls)
+        result = self.cli("up", "alpha", answers=("s",))
+        self.assertNotEqual(result[0], 0)
+        self.assertIn("expected Docker failure", result[2])
+        self.assertTrue(self.project("beta").running)
+        self.assertEqual(sum("up" in c for c in self.docker.calls[before:]), 1)
+
+    def test_network_cleanup_skips_unverifiable_and_lifecycle_busy_projects(self):
+        self.assert_ok("up", "beta")
+        self.docker.projects["beta"].failure = "inspect"
+        self.assertFalse(self.engine.network_cleanup_candidate(self.project("beta")))
+        self.docker.projects["beta"].failure = None
+        with self.engine.workspace.lock(self.project("beta")):
+            self.assertFalse(
+                self.engine.network_cleanup_candidate(self.project("beta"))
+            )
+
+    def test_session_lease_prevents_cleanup_and_allows_simultaneous_sessions(self):
+        self.assert_ok("up", "beta")
+        project = self.project("beta")
+        with (
+            self.engine.workspace.lock(project, session=True, shared=True),
+            self.engine.workspace.lock(project, session=True, shared=True),
+            self.assertRaises(BrigError),
+        ):
+            self.engine.stop_for_network_recovery(project)
+        with (
+            self.engine.workspace.lock(project, session=True),
+            self.assertRaises(BrigError),
+        ):
+            self.engine.shell(project, ["true"])
+        self.assertTrue(self.docker.projects["beta"].exists)
+
+    def test_cleanup_can_release_partial_environment_networks_without_dev(self):
+        project = self.project("beta")
+        self.engine.prepare(project)
+        self.docker.projects["beta"].networks = True
+        self.assertTrue(self.engine.network_cleanup_candidate(project))
+        app = Application(self.store, self.engine, FakeVersionCatalog)
+        app.stop_for_network_recovery("beta")
+        self.assertFalse(self.docker.projects["beta"].networks)
+        self.assertFalse(app.project("beta").running)
 
     def test_missing_network_decline_no_input_and_repeated_failure(self):
         self.assert_ok("up", "alpha")

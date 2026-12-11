@@ -17,6 +17,10 @@ class MissingNetwork(BrigError):
     """A project container still references a deleted Docker network."""
 
 
+class NetworkExhausted(BrigError):
+    """Docker cannot allocate a subnet for a new project network."""
+
+
 class Cancelled(Exception):
     """The user cancelled an interactive flow."""
 

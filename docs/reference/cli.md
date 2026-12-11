@@ -268,6 +268,19 @@ affected project's containers and retry startup once. Files and data volumes are
 kept. Declining, `--no-input`, or a noninteractive terminal leaves recovery to you:
 run `brig down PROJECT`, then retry. Other Docker errors do not trigger this flow.
 
+If Docker cannot allocate a subnet because its default address pools are
+exhausted, interactive startup offers to stop other registered Brig projects
+that have networks but no active sessions. The prompt lists the affected
+projects and warns that their servers will stop. Confirming runs the equivalent
+of `down` for those projects, preserving source files and persistent volumes,
+then retries the requested startup once. Brig checks sessions again before
+stopping each project and prevents new Brig sessions during cleanup. Active
+Docker exec sessions also exclude a project; background servers alone do not.
+If allocation fails again, Brig reports that cleanup did not resolve it and
+suggests checking Docker address pools and networks outside Brig. It does not
+repeat cleanup or run a global network prune. Declining, `--no-input`, or a
+noninteractive terminal never stops other projects automatically.
+
 For compatibility, `brig shell` still opens Bash and `brig agent [AGENT]` still
 opens an agent. The latter retains its interactive agent picker when omitted.
 Prefer `brig run` and `brig bash` for new commands.

@@ -189,6 +189,29 @@ or Cancel. There are no fabricated version lists as a fallback. Tool versions ar
 filtered according to their declared requirements for the selected runtime. See
 [components and versions](../reference/components.md).
 
+## Docker has no available network subnets
+
+Errors such as `all predefined address pools have been fully subnetted` or
+`could not find an available, non-overlapping IPv4 address pool` mean Docker
+could not allocate a subnet for a new network.
+
+When starting a project interactively, Brig offers to stop other registered
+projects that have networks and no active sessions. Review the names before
+confirming: background servers in those projects will stop too. Source files
+and persistent volumes are retained. Brig rechecks sessions before stopping
+each project, then retries startup once. If the retry also exhausts the pools,
+Brig displays a different message and does not repeat cleanup.
+
+If no projects can be safely stopped, close unused sessions and run
+`brig down PROJECT` for environments you no longer need. In noninteractive mode
+or with `--no-input`, do this manually; Brig does not stop other projects.
+If freeing Brig networks is insufficient, inspect Docker's address pools and
+other applications' networks. Brig never runs a global network prune.
+
+`network ... not found` is a separate problem: a container references a deleted
+network. Brig offers to recreate that project's environment once, preserving
+data volumes, rather than stopping other projects.
+
 ## An agent does not start
 
 `brig run my-api` opens the saved default agent. Use `brig run my-api --agent codex`
