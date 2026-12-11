@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.4
+
 - On Docker subnet exhaustion, offer to stop other Brig projects without active
   sessions and retry startup once. Preserve data volumes and explain a second
   allocation failure without repeating cleanup.
